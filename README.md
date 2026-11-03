@@ -77,7 +77,7 @@ go build -o cli ./cmd/cli
 ```mermaid
 flowchart LR
     subgraph APP_REPO["📁 repo-template (detta repo)"]
-        CODE["frontend/"]
+        CODE["src/ (nuxt, go, rust)"]
         MANIFESTS["environments/"]
     end
 
@@ -106,7 +106,7 @@ flowchart LR
 
 Innehåller:
 
-- **Applikationskod** i `frontend/`
+- **Applikationskod** i `src/nuxt` (SPA), `src/go` (API + CLI) och `src/rust` (API)
 - **GitOps-manifest** i `environments/`
 - **CI/CD** i `.github/workflows/`
 
@@ -125,28 +125,40 @@ Innehåller:
 repo-template/
 ├── .github/
 │   └── workflows/
-│       ├── ci-for-js-app.yaml        # Kör tester + bygger image
-│       └── pr-preview.yaml            # Skapar PR preview overlays
+│       ├── ci.yaml                     # Bygger och pushar alla images, uppdaterar prod-overlayn
+│       └── pr-preview.yaml             # Bygger PR-images och skapar PR-preview-overlays
 │
-├── frontend/                          # Applikationskod
-│   └── Dockerfile                    # Byggs till GHCR image
+├── src/
+│   ├── nuxt/                          # Frontend (Nuxt SPA) → image "nuxt-app"
+│   │   └── Dockerfile                 # Byggs till GHCR image
+│   ├── go/                            # Backend (Go API + CLI) → image "go-api"
+│   │   └── Dockerfile
+│   └── rust/                          # Backend (Rust API) → image "rust-api"
+│       └── Dockerfile
 │
 └── environments/
     ├── base/                         # Gemensamma manifests (för alla miljöer)
     │   ├── kustomization.yaml
     │   ├── namespace.yaml
-    │   ├── deployment.yaml
-    │   ├── service.yaml
+    │   ├── go-api-deployment.yaml
+    │   ├── go-api-service.yaml
+    │   ├── rust-api-deployment.yaml
+    │   ├── rust-api-service.yaml
+    │   ├── nuxt-deployment.yaml
+    │   └── nuxt-service.yaml
+    │
+    ├── dev/                          # Lokal dev (Tilt + lokal registry)
+    │
+    ├── prod/                         # Produktions-overlay
+    │   ├── kustomization.yaml       # resources: [../base] + images (GHCR)
+    │   ├── db/                      # Atlas-schema för prod
     │   └── httproute.yaml
     │
-    ├── production/                   # Produktions-overlay
-    │   ├── kustomization.yaml       # resources: [../base]
-    │   └── namespace.yaml           # (unik: environment: production)
-    │
     └── pr/                          # PR Preview overlays (dynamiska)
-        ├── kustomization.yaml       # [./157, ./158, ...] ← uppdateras av CI
+        ├── kustomization.yaml       # [preview-info.yaml, ./157, ./158, ...] ← uppdateras av CI
         └── <PR_NUM>/
-            └── kustomization.yaml   # resources: [../../base] + patches
+            ├── kustomization.yaml   # resources: [../../base] + images + namespace
+            └── httproute.yaml
 ```
 
 ---
@@ -172,7 +184,7 @@ repo-template/
 │   │                 Overlays                              │  │
 │   ├─────────────────────────────────────────────────────┤  │
 │   │                                                       │  │
-│   │  production/        pr/157/        pr/158/           │  │
+│   │  prod/             pr/157/        pr/158/           │  │
 │   │  ├─ kustomize      ├─ kustomize    ├─ kustomize    │  │
 │   │  └─ namespace      └─ patches       └─ patches       │  │
 │   │                                                       │  │
@@ -185,41 +197,50 @@ repo-template/
 
 Innehåller standardmanifest för appen. Används av alla miljöer.
 
-### Production (`environments/production/`)
+### Production (`environments/prod/`)
 
-Produktions-specifika overrides:
+Produktions-specifika overrides. Namespace sätts till `repo-template` och
+image-taggarna pekar på GHCR (uppdateras av CI vid varje merge till `main`):
 
 ```yaml
-# environments/production/kustomization.yaml
+# environments/prod/kustomization.yaml
+namespace: repo-template
+
 resources:
   - ../base
-```
+  - ./db
+  - httproute.yaml
 
-```yaml
-# environments/production/namespace.yaml (override)
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: repo-template
-  labels:
-    environment: production # ← Unik för prod
+images:
+  - name: nuxt-app
+    newName: ghcr.io/simonbrundin/repo-template-nuxt-app
+    newTag: main # ← uppdateras av CI till commit-sha
+  - name: go-api
+    newName: ghcr.io/simonbrundin/repo-template-go-api
+    newTag: main
+  - name: rust-api
+    newName: ghcr.io/simonbrundin/repo-template-rust-api
+    newTag: main
 ```
 
 ### PR Previews (`environments/pr/<NUM>/`)
 
-Dynamiskt skapade av GitHub Actions:
+Dynamiskt skapade av GitHub Actions. Varje PR får sin egen overlay med
+base-overlayn, egna image-taggar, egen namespace och egen HTTPRoute:
 
 ```yaml
 # environments/pr/157/kustomization.yaml
-resources:
-  - ../../base
-
 namespace: pr-157 # ← Unik per PR
 
-patches:
-  # Image-patch: använder PR-specifik image
-  # Hostname-patch: pr-157.example.com
-  # Labels: preview: "true"
+resources:
+  - ../../base
+  - httproute.yaml
+
+images:
+  - name: nuxt-app
+    newName: ghcr.io/simonbrundin/repo-template-nuxt-app
+    newTag: pr-157-<sha>
+  # ... go-api, rust-api
 ```
 
 ---
@@ -257,7 +278,7 @@ kind: Kustomization
 metadata:
   name: repo-template
 spec:
-  path: environments/production # ← Läser repo-template/environments/production
+  path: environments/prod # ← Läser repo-template/environments/prod
   sourceRef:
     kind: GitRepository
     name: repo-template
@@ -334,14 +355,13 @@ flowchart TB
 | ---- | ----------------------------------------------- | ----------------------------------------- |
 | 1    | Developer skapar PR                             | GitHub                                    |
 | 2    | GitHub Actions triggas                          | `.github/workflows/pr-preview.yaml`       |
-| 3    | Kör tester                                      | CI                                        |
-| 4    | Bygger image                                    | `frontend/Dockerfile`                     |
-| 5    | Pushar till GHCR                                | Tag: `pr-<NUM>-<sha>`                     |
-| 6    | Skapar `environments/pr/<NUM>/`                 | med base + patches                        |
-| 7    | Uppdaterar `environments/pr/kustomization.yaml` | Lägger till `./<NUM>`                     |
-| 8    | Commit & push                                   | Till PR-branchen                          |
-| 9    | Flux ser ändringarna                            | `infrastructure-flux/apps/repo-template/` |
-| 10   | Flux deployar                                   | `pr-<NUM>` namespace                      |
+| 3    | Bygger images (nuxt-app, go-api, rust-api)      | `src/*/Dockerfile`                        |
+| 4    | Pushar till GHCR                                | Tag: `pr-<NUM>-<sha>`                     |
+| 5    | Skapar `environments/pr/<NUM>/`                 | overlay + httproute                       |
+| 6    | Uppdaterar `environments/pr/kustomization.yaml` | Lägger till `./<NUM>`                     |
+| 7    | Commit & push                                   | Till PR-branchen                          |
+| 8    | Flux ser ändringarna                            | `infrastructure-flux/apps/repo-template/` |
+| 9    | Flux deployar                                   | `pr-<NUM>` namespace                      |
 
 ### PR Stängning
 
@@ -352,6 +372,16 @@ flowchart TB
 | 3    | Tar bort `environments/pr/<NUM>/`               |
 | 4    | Uppdaterar `environments/pr/kustomization.yaml` |
 | 5    | Flux tar bort resurser (prune: true)            |
+
+### Merge till main (produktion)
+
+| Steg | Action                                              | Var                          |
+| ---- | --------------------------------------------------- | ---------------------------- |
+| 1    | PR mergas till `main`                               | GitHub                       |
+| 2    | `ci.yaml` bygger och pushar alla images             | GHCR (`:main` + `:<sha>`)    |
+| 3    | `ci.yaml` sätter image-taggarna i prod-overlayn     | `environments/prod/kustomization.yaml` |
+| 4    | Commit & push till `main`                           | GitHub                       |
+| 5    | Flux ser ändringarna och deployar                   | Namespace `repo-template`    |
 
 ---
 
@@ -385,9 +415,21 @@ flowchart TB
 
 | Miljö          | Källa                      | Styrning              | URL                    |
 | -------------- | -------------------------- | --------------------- | ---------------------- |
-| **production** | `environments/production/` | Flux                  | `prflow.example.com`   |
+| **production** | `environments/prod/`       | Flux                  | `prflow.example.com`   |
 | **preview**    | `environments/pr/<NUM>/`   | Flux + GitHub Actions | `pr-<NUM>.example.com` |
 | **dev**        | lokalt                     | Tilt                  | `localhost:3000`       |
+
+### Images
+
+| Komponent | Image                                         | Källa                 |
+| --------- | --------------------------------------------- | --------------------- |
+| SPA       | `ghcr.io/simonbrundin/repo-template-nuxt-app` | `src/nuxt/Dockerfile` |
+| Go API    | `ghcr.io/simonbrundin/repo-template-go-api`   | `src/go/Dockerfile`   |
+| Rust API  | `ghcr.io/simonbrundin/repo-template-rust-api` | `src/rust/Dockerfile` |
+
+I `environments/base` heter images `nuxt-app:latest`, `go-api:latest` och
+`rust-api:latest` så att Tilt kan substituera dem mot den lokala registryn.
+Överlayarna (`prod`, `pr`) pekar om dem till GHCR via kustomizes `images:`.
 
 ---
 
@@ -400,7 +442,7 @@ infrastructure/
         └── repo-template/                    # ← Konfiguration för denna app
             ├── gitrepository.yaml       # Läser repo-template repo
             └── flux-kustomization.yaml  # Två Kustomizations:
-                                         #   - repo-template (production)
+                                         #   - repo-template (prod)
                                          #   - repo-template-previews (PRs)
 ```
 
@@ -496,7 +538,7 @@ flowchart TB
                 PRROUTE["HTTPRoute"]
             end
 
-            subgraph PROD["🟢 Namespace: production"]
+            subgraph PROD["🟢 Namespace: repo-template"]
                 PRODAPP["Application"]
                 PRODDB["Database"]
                 PRODROUTE["HTTPRoute"]

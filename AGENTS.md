@@ -522,6 +522,18 @@ src/
     │   └── counter/   # Counter domain (exempel)
     ├── go.mod         # Go dependencies
     └── Dockerfile     # Multi-stage: distroless runtime
+│
+└── rust/              # Backend (Rust API)
+    ├── src/
+    │   ├── main.rs    # Entry point + graceful shutdown
+    │   ├── lib.rs     # build_app() – router som används av testerna
+    │   ├── config.rs  # Env-var-konfiguration
+    │   ├── openapi.rs # OpenAPI-metadata (utoipa)
+    │   ├── docs.rs    # Scalar UI
+    │   └── routes/    # Endpoints (health, greeting)
+    ├── tests/         # Integrationstester
+    ├── Cargo.toml     # Cargo dependencies
+    └── Dockerfile     # Multi-stage: musl-static → distroless
 
 environments/
 ├── base/              # Gemensamma manifests
@@ -529,6 +541,7 @@ environments/
 │   │   ├── schema.sql         # Databas-schema
 │   │   └── atlas-schema.yaml  # Atlas Schema CRD
 │   ├── go-api-deployment.yaml
+│   ├── rust-api-deployment.yaml
 │   └── nuxt-deployment.yaml
 └── [dev|pr|prod]/    # Miljö-specifika overrides
 ```
@@ -629,6 +642,85 @@ services:
   db:
     image: postgres:16
 ```
+
+## Rust API (`src/rust`)
+
+Alternativt backendimplementation i Rust, byggd med det etablerade
+REST-stacket **Axum + Tokio + tower-http + utoipa (OpenAPI) + Scalar UI**.
+
+### Struktur
+
+| Fil                    | Syfte                                                            |
+| ---------------------- | ---------------------------------------------------------------- |
+| `src/main.rs`          | Entry point: bind, graceful shutdown (SIGINT/SIGTERM), healthcheck |
+| `src/lib.rs`           | `build_app()` – bygger router + OpenAPI + Scalar-routes           |
+| `src/config.rs`        | `PORT`, `APP_VERSION`, `API_HOST`, `CORS_ORIGINS`                |
+| `src/openapi.rs`       | OpenAPI-metadata (title, version, tags, `servers` från `API_HOST`)|
+| `src/docs.rs`          | Scalar UI (HTML)                                                 |
+| `src/routes/*.rs`      | Endpoints med `#[utoipa::path]`-annotationer                     |
+
+### Konventioner
+
+- **Code-first OpenAPI**: `utoipa` genererar specen ur `#[utoipa::path]`.
+  Ingen genererad fil ska committeras och specen kan inte avvika från koden.
+- **En `.routes(routes!(...))` per path** i `src/lib.rs`. Flera handlers i
+  samma `routes!(a, b)` ger "Overlapping method route" i Axum.
+- **Scalar serveras från `/docs`** och läser specen från `/docs/openapi.json`
+  – samma URL:er som Go-API:t.
+- Env-variabler: `PORT` (default 8080), `APP_VERSION`, `API_HOST`, `CORS_ORIGINS`, `RUST_LOG`.
+- `cargo clippy --all-targets -- -D warnings` ska vara rent innan commit.
+
+### Kommandon
+
+```bash
+cd src/rust
+cargo run       # starta API:t
+cargo test      # integrationstester
+cargo fmt
+```
+
+### Kubernetes
+
+| Fil                                            | Syfte                                                      |
+| ---------------------------------------------- | ---------------------------------------------------------- |
+| `environments/base/rust-api-deployment.yaml`  | Deployment, image `rust-api:latest`, httpGet-probe `/health` |
+| `environments/base/rust-api-service.yaml`    | ClusterIP-service `rust-api-service`                        |
+| `environments/dev/Tiltfile`                   | `docker_build("rust-api", "../../src/rust")` + port-forward  |
+
+Base-overlayn (`environments/base`) refereras av `dev`, `pr` och `prod`, så
+deploymenten finns i alla miljöer. Tilt bygger imagen och patchar
+image-referensen automatiskt.
+
+## CI/CD och GitOps
+
+| Workflow                            | Trigger            | Vad den gör                                                                 |
+| ----------------------------------- | ------------------ | -------------------------------------------------------------------------- |
+| `.github/workflows/ci.yaml`         | push till `main`   | Bygger och pushar `nuxt-app`, `go-api`, `rust-api` till GHCR, sätter image-taggarna i `environments/prod/kustomization.yaml` och committar |
+| `.github/workflows/pr-preview.yaml` | PR öppnad/uppdaterad | Bygger samma images med taggen `pr-<NUM>-<sha>` och skapar overlayn `environments/pr/<NUM>/` (base + images + egen HTTPRoute) |
+| `.github/workflows/pr-preview.yaml` | PR stängd          | Tar bort overlayn och uppdaterar `environments/pr/kustomization.yaml`       |
+
+### Image-namn
+
+| Komponent | Image i GHCR                                     | Image i `environments/base` |
+| --------- | ------------------------------------------------ | --------------------------- |
+| SPA       | `ghcr.io/simonbrundin/repo-template-nuxt-app`    | `nuxt-app:latest`          |
+| Go API    | `ghcr.io/simonbrundin/repo-template-go-api`      | `go-api:latest`            |
+| Rust API  | `ghcr.io/simonbrundin/repo-template-rust-api`    | `rust-api:latest`          |
+
+### Regler
+
+- **Base-overlayn ska alltid använda `:latest`-namn** utan registry-prefix –
+  det är så Tilt matchar `docker_build()`-resurserna och substituerar imagen
+  mot den lokala registryn. GHCR-namnen sätts i `prod`/`pr` via kustomizes
+  `images:`.
+- **Image-taggar ändras bara av CI** (`environments/prod/kustomization.yaml`
+  och `environments/pr/<NUM>/`). Handredigering riskerar att Git och kluster
+  glider isär.
+- **GitOps-princip**: GitHub Actions bygger och committar, Flux deployar.
+  Workflows får aldrig applicera direkt mot klustret.
+- En ny komponent (t.ex. ny tjänst) kräver: `docker_build()` i Tiltfile,
+  deployment + service i `environments/base`, och en rad i `images:`-listan i
+  `environments/prod/kustomization.yaml` + i PR-workflowens matrix.
 
 ## Databas
 
