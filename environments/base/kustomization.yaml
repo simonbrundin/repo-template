@@ -10,4 +10,6 @@ resources:
   - nuxt-service.yaml
   - go-api-deployment.yaml
   - go-api-service.yaml
+  - rust-api-deployment.yaml
+  - rust-api-service.yaml
   # Database resources are added by environment overlays.
