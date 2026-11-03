@@ -14,5 +14,5 @@ spec:
   rules:
     - backendRefs:
         - kind: Service
-          name: app
+          name: nuxt-app-service
           port: 80

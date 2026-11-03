@@ -12,267 +12,258 @@ permissions:
 
 env:
   REGISTRY: ghcr.io/${{ github.repository_owner }}
+  IMAGE_PREFIX: repo-template
 
 jobs:
   # ============================================
-  # JOB 1: Skapa/Uppdatera PR Preview
+  # JOB 1: Bygg och publicera PR-images
+  # ============================================
+  build-push:
+    name: Bygg ${{ matrix.component }}
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: nuxt-app
+            context: src/nuxt
+          - component: go-api
+            context: src/go
+          - component: rust-api
+            context: src/rust
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+
+      - name: Sätt upp Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Bygg och pusha image
+        uses: docker/build-push-action@v5
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.component }}:pr-${{ github.event.pull_request.number }}-${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.component }}:pr-${{ github.event.pull_request.number }}-latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+
+  # ============================================
+  # JOB 2: Skapa/uppdatera PR Preview
   # ============================================
   create-preview:
     name: Skapa PR Preview
     if: github.event_name == 'pull_request'
+    needs: build-push
     runs-on: ubuntu-latest
-    outputs:
-      image: ${{ steps.publish.outputs.image }}
-      pr-number: ${{ steps.pr-info.outputs.pr_number }}
     steps:
-      - name: Hämta PR-info
-        id: pr-info
-        run: |
-          echo "pr_number=${{ github.event.pull_request.number }}" >> $GITHUB_OUTPUT
-          echo "pr_branch=${{ github.event.pull_request.head.ref }}" >> $GITHUB_OUTPUT
-
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
 
-      - name: Bygg och publicera image
-        id: publish
-        uses: docker/build-push-action@v5
-        with:
-          context: frontend
-          file: frontend/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.REGISTRY }}/pr-preview:${{ github.event.pull_request.number }}-{{ github.sha }}
-            ${{ env.REGISTRY }}/pr-preview:${{ github.event.pull_request.number }}-latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: true
-
-      - name: Sätt upp Python för Git 操作
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Skapa PR Preview resurser
+      - name: Skapa preview-resurser
         env:
           PR_NUM: ${{ github.event.pull_request.number }}
-          IMAGE_DIGEST: ${{ steps.publish.outputs.image }}
+          SHA: ${{ github.sha }}
+          REGISTRY: ${{ env.REGISTRY }}
+          IMAGE_PREFIX: ${{ env.IMAGE_PREFIX }}
         run: |
           python3 << 'EOF'
           import os
           import yaml
-          
-          pr_num = os.environ['PR_NUM']
-          image_digest = os.environ['IMAGE_DIGEST']
-          
-          # Extrahera image name och digest
-          parts = image_digest.split('@')
-          image_name = parts[0]
-          digest = parts[1] if len(parts) > 1 else image_name.split(':')[-1]
-          
-          # =============================================
-          # DEL 1: environments/pr/<PR_NUM>/
-          # Overlay som använder base
-          # =============================================
-          pr_env_dir = f"environments/pr/{pr_num}"
-          os.makedirs(pr_env_dir, exist_ok=True)
-          
-          # kustomization.yaml - pekar på base + inkluderar overrides
-          with open(f"{pr_env_dir}/kustomization.yaml", "w") as f:
-              f.write(f"""# DO NOT EDIT MANUALLY
-# PR Preview overlay - använder base + PR-specifika overrides
 
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
+          pr_num = os.environ["PR_NUM"]
+          sha = os.environ["SHA"]
+          registry = os.environ["REGISTRY"]
+          prefix = os.environ["IMAGE_PREFIX"]
+          tag = f"pr-{pr_num}-{sha}"
 
-resources:
-  - ../../base
+          pr_dir = f"environments/pr/{pr_num}"
+          os.makedirs(pr_dir, exist_ok=True)
 
-namespace: pr-{pr_num}
+          def dump(path, header, document):
+              with open(path, "w") as handle:
+                  handle.write(header)
+                  yaml.dump(document, handle, default_flow_style=False, sort_keys=False)
 
-patches:
-  - patch: |-
-      apiVersion: v1
-      kind: Namespace
-      metadata:
-        name: pr-{pr_num}
-        labels:
-          app.kubernetes.io/managed-by: flux
-          preview: "true"
-          pr-number: "{pr_num}"
-    target:
-      kind: Namespace
-      name: repo-template
-  - patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: app
-        labels:
-          app: repo-template
-          preview: "true"
-      spec:
-        replicas: 1
-        template:
-          spec:
-            containers:
-              - name: app
-                image: {image_name}@{digest}
-                resources:
-                  requests:
-                    memory: "64Mi"
-                    cpu: "50m"
-                  limits:
-                    memory: "128Mi"
-                    cpu: "200m"
-    target:
-      kind: Deployment
-      name: app
-  - patch: |-
-      apiVersion: gateway.networking.k8s.io/v1
-      kind: HTTPRoute
-      metadata:
-        name: app
-        annotations:
-          external-dns.alpha.kubernetes.io/hostname: pr-{pr_num}.example.com.
-      spec:
-        hostnames:
-          - "pr-{pr_num}.example.com"
-    target:
-      kind: HTTPRoute
-      name: app
-""")
-          
-          print(f"✓ Skapade {pr_env_dir}/kustomization.yaml (använder base + patches)")
-          
-          # =============================================
-          # DEL 2: Uppdatera environments/pr/kustomization.yaml
-          # =============================================
+          # Overlay: base + image-taggar + egen namespace
+          overlay = {
+              "apiVersion": "kustomize.config.k8s.io/v1beta1",
+              "kind": "Kustomization",
+              "resources": ["../../base", "httproute.yaml"],
+              "namespace": f"pr-{pr_num}",
+              "images": [
+                  {
+                      "name": "nuxt-app",
+                      "newName": f"{registry}/{prefix}-nuxt-app",
+                      "newTag": tag,
+                  },
+                  {
+                      "name": "go-api",
+                      "newName": f"{registry}/{prefix}-go-api",
+                      "newTag": tag,
+                  },
+                  {
+                      "name": "rust-api",
+                      "newName": f"{registry}/{prefix}-rust-api",
+                      "newTag": tag,
+                  },
+              ],
+          }
+
+          dump(
+              f"{pr_dir}/kustomization.yaml",
+              f"# DO NOT EDIT MANUALLY\n"
+              f"# Genererats av GitHub Actions (PR Preview) for PR #{pr_num}\n\n",
+              overlay,
+          )
+
+          httproute = {
+              "apiVersion": "gateway.networking.k8s.io/v1",
+              "kind": "HTTPRoute",
+              "metadata": {
+                  "name": "app",
+                  "annotations": {
+                      "external-dns.alpha.kubernetes.io/hostname": f"pr-{pr_num}.example.com."
+                  },
+              },
+              "spec": {
+                  "parentRefs": [
+                      {
+                          "kind": "Gateway",
+                          "name": "traefik-gateway",
+                          "namespace": "flux-system",
+                      }
+                  ],
+                  "hostnames": [f"pr-{pr_num}.example.com"],
+                  "rules": [
+                      {
+                          "backendRefs": [
+                              {
+                                  "kind": "Service",
+                                  "name": "nuxt-app-service",
+                                  "port": 80,
+                              }
+                          ]
+                      }
+                  ],
+              },
+          }
+
+          dump(
+              f"{pr_dir}/httproute.yaml",
+              f"# DO NOT EDIT MANUALLY\n"
+              f"# Genererats av GitHub Actions (PR Preview) for PR #{pr_num}\n\n",
+              httproute,
+          )
+
+          print(f"Created {pr_dir}/kustomization.yaml and httproute.yaml (tag {tag})")
+
+          # Uppdatera environments/pr/kustomization.yaml
           kustomization_file = "environments/pr/kustomization.yaml"
-          
-          # Läs befintlig kustomization om den finns
+
           existing_resources = []
           if os.path.exists(kustomization_file):
-              with open(kustomization_file, 'r') as f:
-                  existing_kustomization = yaml.safe_load(f)
-                  if existing_kustomization and 'resources' in existing_kustomization:
-                      existing_resources = existing_kustomization.get('resources', [])
-          
-          # Ta bort eventuella varianter av denna PR
+              with open(kustomization_file, "r") as handle:
+                  existing = yaml.safe_load(handle)
+              if existing and "resources" in existing:
+                  existing_resources = [str(resource) for resource in existing["resources"]]
+
+          # Ta bort tidigare varianter av denna PR
           existing_resources = [
-              r for r in existing_resources 
-              if not (str(r) == pr_num or str(r) == f"./{pr_num}" or str(r).endswith(f"/{pr_num}"))
+              resource
+              for resource in existing_resources
+              if resource not in (pr_num, f"./{pr_num}")
+              and not resource.endswith(f"/{pr_num}")
           ]
-          
-          # Lägg till den nya PR:n
+
+          # Behall alltid platshallaren sa att Flux-kustomizationen inte blir tom
+          placeholder = "preview-info.yaml"
+          if placeholder not in existing_resources:
+              existing_resources.insert(0, placeholder)
+
           existing_resources.append(f"./{pr_num}")
-          
-          # Sortera för konsekvent ordning
-          existing_resources.sort(key=lambda x: (not x.startswith('./'), x))
-          
-          # Skriv tillbaka
-          new_kustomization = {
-              'apiVersion': 'kustomize.config.k8s.io/v1beta1',
-              'kind': 'Kustomization',
-              'resources': existing_resources
-          }
-          
-          with open(kustomization_file, 'w') as f:
-              f.write("# DO NOT EDIT MANUALLY\n")
-              f.write("# Denna fil uppdateras automatiskt av GitHub Actions\n\n")
-              yaml.dump(new_kustomization, f, default_flow_style=False, sort_keys=False)
-          
-          print(f"✓ Uppdaterade {kustomization_file}")
-          print(f"  Resurser: {existing_resources}")
-          print(f"✓ Image: {image_name}@{digest}")
+          existing_resources = sorted(
+              set(existing_resources), key=lambda resource: (resource != placeholder, resource)
+          )
+
+          dump(
+              kustomization_file,
+              "# DO NOT EDIT MANUALLY\n"
+              "# Denna fil uppdateras automatiskt av GitHub Actions (PR Preview).\n"
+              "#\n"
+              "# Varje PR far en egen overlay-mapp (./<PR-nummer>) som innehaller\n"
+              "# base-overlayn + image-taggar + en egen HTTPRoute. Flux (Kustomization\n"
+              '# "repo-template-previews") renderar hela environments/pr.\n\n',
+              {
+                  "apiVersion": "kustomize.config.k8s.io/v1beta1",
+                  "kind": "Kustomization",
+                  "resources": existing_resources,
+              },
+          )
+
+          print(f"Updated {kustomization_file}")
+          print(f"Resources: {existing_resources}")
           EOF
 
-      - name: Commit och pusha ändringar
+      - name: Committa och pusha
         env:
           PR_NUM: ${{ github.event.pull_request.number }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Konfigurera git
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          
-          # Lägg till alla ändringar
+
           git add environments/pr/
-          
-          # Kontrollera om det finns något att committa
+
           if git diff --staged --quiet; then
-            echo "Inga ändringar att committa"
+            echo "Inga andringar att committa"
             exit 0
           fi
-          
-          # Committa
+
           git commit -m "chore: add preview resources for PR $PR_NUM
 
-Auto-generated by GitHub Actions PR Preview workflow.
-Flux will reconcile these manifests to create a preview deployment.
+          Auto-generated by GitHub Actions PR Preview workflow.
+          Flux will reconcile these manifests to create a preview deployment."
 
-Image: ${{ steps.publish.outputs.image }}"
-          
-          # Pusha
-          git push origin ${{ github.event.pull_request.head.ref }}
-          
-          echo "✓ Pushade preview manifests"
+          git push origin HEAD:${{ github.event.pull_request.head.ref }}
 
-      - name: Lägg till PR-kommentar med preview-info
+          echo "Pushade preview-manifests"
+
+      - name: Kommentera PR
+        if: always()
         env:
           PR_NUM: ${{ github.event.pull_request.number }}
-          IMAGE: ${{ steps.publish.outputs.image }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          COMMENT_BODY="## 🚀 PR Preview Deployment
-  
-En preview-miljö håller på att deployas för denna PR.
+          gh pr comment "$PR_NUM" --body "## PR Preview Deployment
 
-### Resurser
-| Resurs | Värde |
-|--------|-------|
-| **Namespace** | \`pr-$PR_NUM\` |
-| **URL** | https://pr-$PR_NUM.example.com |
-| **Image** | \`$IMAGE\` |
+          Preview-miljon `pr-$PR_NUM` deployas med den har PR:ns images.
 
-### GitOps Flöde
-\`\`\`
-GitHub Actions
-    │
-    ├── Build image → GHCR
-    │
-    └── Commit → environments/pr/$PR_NUM/
-                      └── environments/pr/kustomization.yaml
-                             │
-                             ▼
-                       Flux
-                         │
-                         ▼
-                  preview-pr-$PR_NUM
-\`\`\`
+          | Resurs | Varde |
+          |--------|-------|
+          | **Namespace** | `pr-$PR_NUM` |
+          | **URL** | https://pr-$PR_NUM.example.com |
 
-> [!NOTE]
-> Det kan ta 1-2 minuter innan Flux har reconcilat alla resurser."
-          
-          gh pr comment $PR_NUM --body "$COMMENT_BODY"
+          > [!NOTE]
+          > Det kan ta 1-2 minuter innan Flux har reconcilat alla resurser."
 
   # ============================================
-  # JOB 2: Städa bort preview vid PR-stängning
+  # JOB 3: Stada bort preview vid PR-stangning
   # ============================================
   cleanup-preview:
-    name: Städa upp PR Preview
-    if: github.event_name == 'pull_request_target' && github.event.action == 'closed'
+    name: Stada upp PR Preview
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
     steps:
-      - name: Hämta PR-nummer
-        id: pr-info
-        run: |
-          echo "PR_NUMBER=${{ github.event.pull_request.number }}" >> $GITHUB_OUTPUT
-
       - name: Checkout main
         uses: actions/checkout@v4
         with:
@@ -280,104 +271,80 @@ GitHub Actions
           sparse-checkout: |
             environments/pr
 
-      - name: Sätt upp Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Ta bort preview-resurser och uppdatera kustomization
+      - name: Ta bort preview-resurser
         env:
           PR_NUM: ${{ github.event.pull_request.number }}
         run: |
           python3 << 'EOF'
           import os
+          import shutil
           import yaml
-          
-          pr_num = os.environ['PR_NUM']
-          
-          # Ta bort environments/pr/<PR_NUM>
+
+          pr_num = os.environ["PR_NUM"]
+
           pr_dir = f"environments/pr/{pr_num}"
           if os.path.exists(pr_dir):
-              import shutil
               shutil.rmtree(pr_dir)
-              print(f"✓ Tog bort {pr_dir}")
+              print(f"Tog bort {pr_dir}")
           else:
-              print(f"- {pr_dir} fanns inte")
-          
-          # Uppdatera environments/pr/kustomization.yaml
+              print(f"{pr_dir} fanns inte")
+
           kustomization_file = "environments/pr/kustomization.yaml"
           if os.path.exists(kustomization_file):
-              with open(kustomization_file, 'r') as f:
-                  kustomization = yaml.safe_load(f)
-              
-              if kustomization and 'resources' in kustomization:
-                  original_count = len(kustomization['resources'])
-                  kustomization['resources'] = [
-                      r for r in kustomization['resources']
-                      if not (str(r) == pr_num or str(r) == f"./{pr_num}" or str(r).endswith(f"/{pr_num}"))
+              with open(kustomization_file, "r") as handle:
+                  kustomization = yaml.safe_load(handle)
+
+              if kustomization and "resources" in kustomization:
+                  original_count = len(kustomization["resources"])
+                  kustomization["resources"] = [
+                      resource
+                      for resource in kustomization["resources"]
+                      if str(resource) not in (pr_num, f"./{pr_num}")
+                      and not str(resource).endswith(f"/{pr_num}")
                   ]
-                  
-                  if len(kustomization['resources']) < original_count:
-                      with open(kustomization_file, 'w') as f:
-                          f.write("# DO NOT EDIT MANUALLY\n")
-                          f.write("# Denna fil uppdateras automatiskt av GitHub Actions\n\n")
-                          yaml.dump(kustomization, f, default_flow_style=False, sort_keys=False)
-                      print(f"✓ Uppdaterade {kustomization_file}")
-                      print(f"  Kvarvarande resurser: {kustomization['resources']}")
+
+                  if len(kustomization["resources"]) < original_count:
+                      with open(kustomization_file, "w") as handle:
+                          handle.write("# DO NOT EDIT MANUALLY\n")
+                          handle.write("# Denna fil uppdateras automatiskt av GitHub Actions (PR Preview).\n\n")
+                          yaml.dump(kustomization, handle, default_flow_style=False, sort_keys=False)
+                      print(f"Uppdaterade {kustomization_file}")
+                      print(f"Kvarvarande resurser: {kustomization['resources']}")
                   else:
-                      print(f"- {pr_num} fanns inte i kustomization.yaml")
-              
-              # Ta bort kustomization.yaml om inga resurser finns kvar
-              if not kustomization.get('resources'):
-                  os.remove(kustomization_file)
-                  print(f"✓ Tog bort tom kustomization.yaml")
-          else:
-              print(f"- {kustomization_file} fanns inte")
-          
-          # Städa upp tomma mappar
-          try:
-              os.rmdir(f"environments/pr")
-              print(f"✓ Tog bort tom environments/pr/-mapp")
-          except OSError:
-              pass  # Mappen finns kvar om den inte är tom
+                      print(f"{pr_num} fanns inte i kustomization.yaml")
           EOF
 
-      - name: Commit och pusha
+      - name: Committa och pusha
         env:
           PR_NUM: ${{ github.event.pull_request.number }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Konfigurera git
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          
-          # Lägg till ändringar
+
           git add environments/pr/
-          
+
           if git diff --staged --quiet; then
-            echo "Inga ändringar att committa"
+            echo "Inga andringar att committa"
             exit 0
           fi
-          
-          # Committa
+
           git commit -m "chore: remove preview resources for PR $PR_NUM
 
-Auto-generated cleanup by GitHub Actions.
-Flux will clean up Kubernetes resources."
-          
-          # Pusha direkt till main
+          Auto-generated cleanup by GitHub Actions.
+          Flux will clean up Kubernetes resources."
+
           git push origin main
-          
-          echo "✓ Tog bort preview-resurser"
+
+          echo "Tog bort preview-resurser"
 
       - name: Kommentera PR
         if: always()
         env:
           PR_NUM: ${{ github.event.pull_request.number }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh pr comment $PR_NUM --body "## 🧹 PR Preview Stängd
+          gh pr comment "$PR_NUM" --body "## PR Preview Stangd
 
-Preview-miljön \`pr-$PR_NUM\` håller på att städas bort.
+          Preview-miljon `pr-$PR_NUM` haller pa att stadas bort.
 
-Flux tar bort alla Kubernetes-resurser."
+          Flux tar bort alla Kubernetes-resurser."
