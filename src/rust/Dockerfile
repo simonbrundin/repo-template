@@ -59,7 +59,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 
 LABEL org.opencontainers.image.title="Rust API" \
-      org.opencontainers.image.source="https://github.com/simon/repo-template" \
+      org.opencontainers.image.source="https://github.com/simonbrundin/repo-template" \
       org.opencontainers.image.description="REST-API byggd med Axum, Tokio och utoipa"
 
 COPY --from=builder /out/repo-template-api /api
