@@ -54,6 +54,9 @@ RUN bun run generate
 # =============================================================================
 FROM nginx:alpine AS production
 
+LABEL org.opencontainers.image.source="https://github.com/simonbrundin/repo-template" \
+      org.opencontainers.image.title="Nuxt SPA"
+
 # Copy generated static files
 COPY --from=builder /app/.output/public /usr/share/nginx/html
 
