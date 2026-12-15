@@ -1,10 +1,14 @@
-# DO NOT EDIT MANUALLY
-# Production requires the externally managed repo-template-db-app/uri Secret.
+# Production database schema.
+#
+# AtlasSchema och själva CNPG-databasen skapas av Crossplane-kompositionen
+# "app" (App-resursen pekar på ConfigMap repo-template-db-schema med
+# nyckeln schema.sql). Här genereras bara ConfigMap:en ur base-schemat.
+# Dev-seedningen tas bort.
 
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-namespace: prod
+namespace: repo-template
 
 resources:
   - ../../base/db

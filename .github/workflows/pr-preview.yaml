@@ -28,8 +28,6 @@ jobs:
         include:
           - component: nuxt-app
             context: src/nuxt
-          - component: go-api
-            context: src/go
           - component: rust-api
             context: src/rust
     steps:
@@ -105,11 +103,6 @@ jobs:
                   {
                       "name": "nuxt-app",
                       "newName": f"{registry}/{prefix}-nuxt-app",
-                      "newTag": tag,
-                  },
-                  {
-                      "name": "go-api",
-                      "newName": f"{registry}/{prefix}-go-api",
                       "newTag": tag,
                   },
                   {

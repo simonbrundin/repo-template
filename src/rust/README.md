@@ -1,10 +1,7 @@
 # Rust API (`src/rust`)
 
-REST-API för repo-template byggt med det mest etablerade Rust-stacket för
-REST-APIs: **Axum + Tokio + Tower + utoipa (OpenAPI) + Scalar UI**.
-
-Paritet med Go-API:t i [`src/go`](../go): samma endpoints, samma
-miljövariabler och samma dokumentationsupplägg (`/docs` + `/docs/openapi.json`).
+REST-API för repo-template byggt med **Axum + Tokio + Tower + utoipa
+(OpenAPI) + Scalar UI**. Det är appens enda backend (Go-API:t är borttaget).
 
 ## Stack och varför
 
@@ -15,7 +12,7 @@ miljövariabler och samma dokumentationsupplägg (`/docs` + `/docs/openapi.json`
 | Mellanlager     | **tower-http**          | CORS, tracing och andra standardlager.                                |
 | Serialisering   | **serde** + **serde_json** | Standard i Rust-ekosystemet.                                          |
 | OpenAPI         | **utoipa** 6 (+ **utoipa-axum**) | Code-first: specen genereras ur `#[utoipa::path]` och kan inte avvika från koden. |
-| Dokumentation   | **Scalar UI**           | Samma UI som Go-API:t (mörkt tema), läser OpenAPI-specen.             |
+| Dokumentation   | **Scalar UI**           | Läser OpenAPI-specen.                                                 |
 | Loggning        | **tracing**             | Strukturerad loggning, filtreras med `RUST_LOG`.                      |
 
 ## Struktur
@@ -51,8 +48,8 @@ cargo fmt                # formatering
 cargo build --release    # release-build
 
 # Docker
-docker build -t repo-template-api-rust .
-docker run --rm -p 8080:8080 repo-template-api-rust
+docker build -t repo-template-rust-api .
+docker run --rm -p 8080:8080 repo-template-rust-api
 ```
 
 ## Endpoints
@@ -73,6 +70,9 @@ docker run --rm -p 8080:8080 repo-template-api-rust
 | `API_HOST`     | -       | Sätts i OpenAPI-specens `servers` (t.ex. `https://api.example.com`) |
 | `CORS_ORIGINS` | -       | Kommaseparerad lista eller `*`. Utan variabel är CORS avstängd.      |
 | `RUST_LOG`     | `info`  | Loggnivå för `tracing` (`debug`, `info`, `warn`, `error`)           |
+
+I produktion injicerar Crossplane-kompositionen dessutom `DATABASE_URL` från
+CNPG:s Secret `<app>-db-app` (nyckeln `uri`). API:t använder den inte än.
 
 ## Lägga till en endpoint
 
@@ -97,19 +97,7 @@ docker run --rm -p 8080:8080 repo-template-api-rust
 > orsakar "Overlapping method route" om de har olika paths – använd en
 > `.routes()`-rad per endpoint.
 
-## Skillnader mot Go-API:t
-
-- **Ingen genererad OpenAPI-fil.** Go använder swaggo + `swagger.json` på disk.
-  Rust-versionen är code-first: `utoipa` bygger specen vid runtime, vilket gör
-  att specen aldrig kan bli inaktuell.
-- **Scalar laddas från CDN** (`cdn.jsdelivr.net`) istället för att serveras
-  från en inbäddad bundle. Ska Scalar fungera utan internet kan HTML:en byggas
-  om med `self-hosted` / `standalone`-varianten från Scalar.
-- **Ingen databaskoppling ännu**, i linje med Go-API:t just nu.
-
 ## Kubernetes / Tilt
-
-API:t är kopplat till klustret:
 
 | Fil                                       | Syfte                                                     |
 | ----------------------------------------- | --------------------------------------------------------- |
@@ -124,12 +112,10 @@ cd environments/dev && tilt up          # bygger och deployar rust-api:t
 
 Tilt bygger imagen från `src/rust/Dockerfile` och sätter image-referensen i
 Deploymenten automatiskt (`rust-api:latest` → `localhost:5000/rust-api:tilt-*`).
-Base-overlayn är refererad av `environments/dev`, `environments/pr` och
-`environments/prod`, så deploymenten finns i alla miljöer.
+Base-overlayn används av `environments/dev` och PR-preview-overlays. I
+produktion skapas deploymenten av Crossplane-kompositionen utifrån
+`environments/prod/app.yaml` (image-tagg sätts av CI).
 
 **Utanför scope just nu:**
 
-- `environments/prod` och `environments/pr` har ingen image-override – där pekar
-  alla images på `:latest` (gäller Go-API:t lika). Detta är en repo-wide lucka,
-  inte specifikt för Rust.
 - Ingen databaskoppling (t.ex. `sqlx`) ännu.

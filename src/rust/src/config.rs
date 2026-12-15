@@ -2,7 +2,6 @@ use std::env;
 
 /// Konfiguration som läses från miljövariabler.
 ///
-/// Paritet med Go-API:t i `src/go`:
 /// - `PORT`          – port att lyssna på (default 8080, prefixet `:` accepteras)
 /// - `APP_VERSION`   – version som visas i `/health`
 /// - `API_HOST`      – värd som sätts i OpenAPI-specens `servers`

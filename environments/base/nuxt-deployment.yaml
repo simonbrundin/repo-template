@@ -37,4 +37,4 @@ spec:
             periodSeconds: 10
           env:
             - name: NUXT_PUBLIC_API_BASE
-              value: "http://go-api-service:8080"
+              value: "http://rust-api-service:8080"

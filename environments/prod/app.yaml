@@ -1,0 +1,15 @@
+# Production App-resurs.
+#
+# DO NOT EDIT MANUALLY - spec.images uppdateras av GitHub Actions
+# (.github/workflows/ci.yaml) på varje merge till main.
+
+apiVersion: platform.simonbrundin.com/v1alpha1
+kind: App
+metadata:
+  name: repo-template
+  namespace: repo-template
+spec:
+  domain: repo-template.simonbrundin.com
+  images:
+    nuxt: ghcr.io/simonbrundin/repo-template-nuxt-app:main
+    api: ghcr.io/simonbrundin/repo-template-rust-api:main

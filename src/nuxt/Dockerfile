@@ -3,7 +3,7 @@
 # Nuxt SPA + Static File Server
 #
 # Architecture:
-#   Browser → Nuxt SPA → Go API → PostgreSQL
+#   Browser → Nuxt SPA → Rust API → PostgreSQL
 #
 # Stages:
 #   - base: Shared dependencies
@@ -73,9 +73,9 @@ server {
     gzip on;
     gzip_types text/plain text/css application/json application/javascript text/xml application/xml;
 
-    # Proxy API requests to Go API
+    # Proxy API requests to Rust API
     location /api/ {
-        proxy_pass http://go-api-service:8080/;
+        proxy_pass http://rust-api-service:8080/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

@@ -1,8 +1,11 @@
 # Production overlay
 #
-# DO NOT EDIT MANUALLY - `images` uppdateras av GitHub Actions (.github/workflows/ci.yaml)
-# Nya taggar sätts på varje merge till main och committas tillbaka, så att Flux
-# deployar exakt den image som byggdes.
+# Produktionen är en Crossplane App-resurs. Kompositionen "app" i
+# infrastructure-repot skapar Deployment/Service, CNPG-databas,
+# AtlasSchema, backup, HTTPRoute och eventuell OIDC-policy.
+#
+# DO NOT EDIT MANUALLY - spec.imagesuppdateras av GitHub Actions
+# (.github/workflows/ci.yaml) på varje merge till main.
 
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -10,29 +13,7 @@ kind: Kustomization
 namespace: repo-template
 
 resources:
-  - ../base
+  - namespace.yaml
+  - app.yaml
   - ./db
-  - httproute.yaml
-
-images:
-  - name: nuxt-app
-    newName: ghcr.io/simonbrundin/repo-template-nuxt-app
-    newTag: main
-  - name: go-api
-    newName: ghcr.io/simonbrundin/repo-template-go-api
-    newTag: main
-  - name: rust-api
-    newName: ghcr.io/simonbrundin/repo-template-rust-api
-    newTag: main
-
-# Base-overlayns Namespace ("repo") döps om till "repo-template" av
-# namespace-transformern ovan; etiketterna sätts här.
-patches:
-  - target:
-      kind: Namespace
-    patch: |-
-      - op: add
-        path: /metadata/labels
-        value:
-          app.kubernetes.io/managed-by: flux
-          environment: prod
+  - ./secrets

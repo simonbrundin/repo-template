@@ -41,8 +41,6 @@ default_registry("localhost:5000")
 
 docker_build("nuxt-app", "../../src/nuxt")
 
-docker_build("go-api", "../../src/go")
-
 docker_build("rust-api", "../../src/rust")
 
 # =============================================================================
@@ -50,7 +48,6 @@ docker_build("rust-api", "../../src/rust")
 # =============================================================================
 
 allocate_port("nuxt", 80)
-allocate_port("go", 8080)
 allocate_port("rust", 8080)
 allocate_port("pgAdmin", 80)
 
@@ -58,19 +55,12 @@ k8s_yaml(kustomize(".",
         flags=["--load-restrictor", "LoadRestrictionsNone", "--enable-helm"]))
 
 nuxt_port = _tracker["allocated"].get("nuxt").split(":")[0]
-go_port = _tracker["allocated"].get("go").split(":")[0]
 rust_port = _tracker["allocated"].get("rust").split(":")[0]
 k8s_resource(
     "nuxt-app",
     new_name="nuxt",
     port_forwards=_tracker["allocated"].get("nuxt"),
     links=[link("http://localhost:"+ nuxt_port + "/health", "Health")]
-)
-k8s_resource(
-    "go-api",
-    new_name="go",
-    port_forwards=_tracker["allocated"].get("go"),
-    links=[link("http://localhost:"+ go_port + "/docs/#tag/health/GET/health", "Health"),link("http://localhost:"+ go_port + "/docs", "Scalar")]
 )
 k8s_resource(
     "rust-api",

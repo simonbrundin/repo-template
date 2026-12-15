@@ -24,8 +24,6 @@ jobs:
         include:
           - component: nuxt-app
             context: src/nuxt
-          - component: go-api
-            context: src/go
           - component: rust-api
             context: src/rust
     steps:
@@ -50,7 +48,7 @@ jobs:
           provenance: true
 
   # ============================================
-  # JOB 2: Uppdatera image-taggarna i prod-overlayn
+  # JOB 2: Uppdatera image-taggarna i App-resursen
   # ============================================
   # GitOps: vi commit:t image-taggarna, Flux deployar. Klustret rörs aldrig direkt.
   update-prod:
@@ -61,7 +59,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Sätt image-taggarna i environments/prod/kustomization.yaml
+      - name: Sätt image-taggarna i environments/prod/app.yaml
         env:
           SHA: ${{ github.sha }}
         run: |
@@ -69,7 +67,7 @@ jobs:
           import os
           import yaml
 
-          path = "environments/prod/kustomization.yaml"
+          path = "environments/prod/app.yaml"
           sha = os.environ["SHA"]
 
           class BlockDumper(yaml.SafeDumper):
@@ -83,23 +81,24 @@ jobs:
           BlockDumper.add_representer(str, str_presenter)
 
           with open(path, "r") as f:
-              kustomization = yaml.safe_load(f)
+              app = yaml.safe_load(f)
 
-          for image in kustomization.get("images", []):
-              image["newTag"] = sha
+          images = app.setdefault("spec", {}).setdefault("images", {})
+          for key in ("nuxt", "api"):
+              repo = str(images[key]).rsplit(":", 1)[0]
+              images[key] = f"{repo}:{sha}"
 
           header = (
-              "# Production overlay\n"
+              "# Production App-resurs.\n"
               "#\n"
-              "# DO NOT EDIT MANUALLY - `images` uppdateras av GitHub Actions (.github/workflows/ci.yaml)\n"
-              "# Nya taggar sätts på varje merge till main och committas tillbaka, så att Flux\n"
-              "# deployar exakt den image som byggdes.\n\n"
+              "# DO NOT EDIT MANUALLY - spec.images uppdateras av GitHub Actions\n"
+              "# (.github/workflows/ci.yaml) på varje merge till main.\n\n"
           )
 
           with open(path, "w") as f:
               f.write(header)
               yaml.dump(
-                  kustomization,
+                  app,
                   f,
                   Dumper=BlockDumper,
                   default_flow_style=False,
@@ -114,7 +113,7 @@ jobs:
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
 
-          git add environments/prod/kustomization.yaml
+          git add environments/prod/app.yaml
 
           if git diff --staged --quiet; then
             echo "Inga ändringar att committa"
