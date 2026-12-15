@@ -2,8 +2,8 @@ use axum::response::Html;
 
 /// Scalar UI (API Reference) som serveras på `/docs`.
 ///
-/// Samma uppsättning som Go-API:t: Scalar läser OpenAPI-specen från
-/// `/docs/openapi.json` och visas i mörkt tema.
+/// Scalar läser OpenAPI-specen från `/docs/openapi.json` och visas i mörkt
+/// tema.
 pub async fn scalar_ui() -> Html<&'static str> {
     Html(SCALAR_HTML)
 }

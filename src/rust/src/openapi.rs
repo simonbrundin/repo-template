@@ -24,8 +24,7 @@ pub struct ApiDoc;
 
 /// Bygger OpenAPI-specen.
 ///
-/// `api_host` sätts i `servers` när den är satt – samma semantik som Go-API:t
-/// (`API_HOST` → `host` i Swagger-specen).
+/// `api_host` sätts i `servers` när den är satt.
 pub fn openapi(api_host: Option<&str>) -> utoipa::openapi::OpenApi {
     let mut spec = <ApiDoc as utoipa::OpenApi>::openapi();
 
