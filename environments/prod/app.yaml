@@ -11,14 +11,14 @@ metadata:
 spec:
   domain: repo-template.simonbrundin.com
   images:
-    nuxt: ghcr.io/simonbrundin/repo-template-nuxt:main
-    api: ghcr.io/simonbrundin/repo-template-rust:main
+    nuxt: ghcr.io/simonbrundin/repo-template-nuxt:ce073e49e61ccc089f91c08f7157bf299e80e20f
+    api: ghcr.io/simonbrundin/repo-template-rust:ce073e49e61ccc089f91c08f7157bf299e80e20f
   env:
-    - name: OTEL_SERVICE_NAME
-      value: rust-api
-    - name: OTEL_EXPORTER_OTLP_ENDPOINT
-      value: http://otel-collector:4318
-    - name: OTEL_EXPORTER_OTLP_PROTOCOL
-      value: http/protobuf
-    - name: OTEL_RESOURCE_ATTRIBUTES
-      value: deployment.environment.name=production
+  - name: OTEL_SERVICE_NAME
+    value: rust-api
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: http://otel-collector:4318
+  - name: OTEL_EXPORTER_OTLP_PROTOCOL
+    value: http/protobuf
+  - name: OTEL_RESOURCE_ATTRIBUTES
+    value: deployment.environment.name=production
