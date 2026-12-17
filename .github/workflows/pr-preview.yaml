@@ -28,8 +28,10 @@ jobs:
         include:
           - component: nuxt-app
             context: src/nuxt
+            image: nuxt
           - component: rust-api
             context: src/rust
+            image: rust
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -54,8 +56,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.component }}:pr-${{ github.event.pull_request.number }}-${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.component }}:pr-${{ github.event.pull_request.number }}-latest
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.image }}:pr-${{ github.event.pull_request.number }}-${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.image }}:pr-${{ github.event.pull_request.number }}-latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true
@@ -109,12 +111,12 @@ jobs:
               "images": [
                   {
                       "name": "nuxt-app",
-                      "newName": f"{registry}/{prefix}-nuxt-app",
+                      "newName": f"{registry}/{prefix}-nuxt",
                       "newTag": tag,
                   },
                   {
                       "name": "rust-api",
-                      "newName": f"{registry}/{prefix}-rust-api",
+                      "newName": f"{registry}/{prefix}-rust",
                       "newTag": tag,
                   },
               ],

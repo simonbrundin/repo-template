@@ -24,8 +24,10 @@ jobs:
         include:
           - component: nuxt-app
             context: src/nuxt
+            image: nuxt
           - component: rust-api
             context: src/rust
+            image: rust
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -38,9 +40,10 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          # GITHUB_TOKEN kan inte pusha till paket som inte är länkade till repot
-          # (permission_denied: write_package); GHCR_TOKEN är en PAT med write:packages.
-          password: ${{ secrets.GHCR_TOKEN }}
+          # Nya paket (repo-template-nuxt/-rust) skapas och länkas till repot via
+          # org.opencontainers.image.source-labeln i Dockerfile, så GITHUB_TOKEN
+          # får skriva. Gamla repo-template-nuxt-app/-rust-api var inte länkade.
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Bygg och pusha image
         uses: docker/build-push-action@v7
@@ -50,8 +53,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.component }}:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.component }}:main
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.image }}:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.image }}:main
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true

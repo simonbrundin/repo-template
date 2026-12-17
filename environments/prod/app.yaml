@@ -11,8 +11,8 @@ metadata:
 spec:
   domain: repo-template.simonbrundin.com
   images:
-    nuxt: ghcr.io/simonbrundin/repo-template-nuxt-app:main
-    api: ghcr.io/simonbrundin/repo-template-rust-api:main
+    nuxt: ghcr.io/simonbrundin/repo-template-nuxt:main
+    api: ghcr.io/simonbrundin/repo-template-rust:main
   env:
     - name: OTEL_SERVICE_NAME
       value: rust-api

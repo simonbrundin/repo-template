@@ -152,8 +152,8 @@ metadata:
 spec:
   domain: repo-template.simonbrundin.com
   images:
-    nuxt: ghcr.io/simonbrundin/repo-template-nuxt-app:<sha>
-    api: ghcr.io/simonbrundin/repo-template-rust-api:<sha>
+    nuxt: ghcr.io/simonbrundin/repo-template-nuxt:<sha>
+    api: ghcr.io/simonbrundin/repo-template-rust:<sha>
   # Valfritt:
   # oidc:
   #   clientID: "123456"
