@@ -38,7 +38,9 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          # GITHUB_TOKEN kan inte pusha till paket som inte är länkade till repot
+          # (permission_denied: write_package); GHCR_TOKEN är en PAT med write:packages.
+          password: ${{ secrets.GHCR_TOKEN }}
 
       - name: Bygg och pusha image
         uses: docker/build-push-action@v7
