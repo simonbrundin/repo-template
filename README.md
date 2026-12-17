@@ -13,19 +13,23 @@ flowchart LR
     Nuxt["📱 Nuxt SPA (nginx)"]
     API["⚙️ Rust API (Axum)"]
     DB["🗄️ PostgreSQL (CNPG)"]
+    OTel["📊 OTel Collector"]
 
     Browser -->|HTTP| Nuxt
     Nuxt -->|/api/ proxy| API
+    Nuxt -->|/otlp/ proxy| OTel
+    API -->|OTLP/HTTP| OTel
     API -->|SQL| DB
 ```
 
-| Lager       | Teknologi            | Image              | Port |
-| ----------- | -------------------- | ------------------ | ---- |
-| **Frontend**| Nuxt 3 (SPA, nginx)  | `nginx:alpine`     | 80   |
-| **API**     | Rust (Axum)          | `distroless`       | 8080 |
-| **Databas** | PostgreSQL (CNPG)    | -                  | 5432 |
-| **Schema**  | Atlas Operator       | -                  | -    |
-| **Plattform** | Crossplane `App`   | -                  | -    |
+| Lager         | Teknologi                | Image                                         | Port                |
+| ------------- | ------------------------ | --------------------------------------------- | ------------------- |
+| **Frontend**  | Nuxt 3 (SPA, nginx)      | `nginx:alpine`                                | 80                  |
+| **API**       | Rust (Axum)              | `distroless`                                  | 8080                |
+| **Telemetri** | OTel Collector (contrib) | `otel/opentelemetry-collector-contrib:0.167.0` | 4317 / 4318 / 9464 |
+| **Databas**   | PostgreSQL (CNPG)        | -                                             | 5432                |
+| **Schema**    | Atlas Operator           | -                                             | -                   |
+| **Plattform** | Crossplane `App`         | -                                             | -                   |
 
 ### Frontend → API
 
@@ -38,6 +42,41 @@ ger samma-origin-anrop utan CORS och samma kod i dev och prod.
 Rust-API:t är code-first med utoipa: `/docs` (Scalar UI) och
 `/docs/openapi.json`. Se `src/rust/README.md` för endpoints, env-variabler
 och hur du lägger till en endpoint.
+
+### Observabilitet (OpenTelemetry)
+
+Rust-API:t skickar traces, metrics och logs och Nuxt-browsern skickar traces –
+allt via **OTLP/HTTP** till `otel-collector:4318` i appens namespace:
+
+- **Rust-API:t** använder `tracing` som instrumentations-API med
+  `tracing-opentelemetry` (spans), `opentelemetry-appender-tracing` (logs) och
+  OpenTelemetry metrics. Varje request blir en `http.server.request`-span med
+  semconv-attribut och `http.server.request.duration`-histogram. W3C
+  `traceparent`/baggage extraheras från inkommande headers.
+- **Nuxt SPA** använder `@opentelemetry/browser-sdk` +
+  `@opentelemetry/browser-instrumentation` (`document-load` och `fetch`) med
+  `ZoneContextManager`. `fetch`-instrumentationen skickar `traceparent` på
+  `/api/*`-anrop, så frontend → API blir en gemensam trace. Exporten går via
+  samma-origin `/otlp/` (nginx-proxy till collectorn) – ingen CORS behövs.
+  I `import.meta.dev` startas SDK:t inte.
+- **Collectorn** (`environments/otel-collector/`, ingår i både base och prod)
+  tar emot OTLP, exponerar metrics på `:9464` och scrapas i prod av
+  kube-prometheus-stack via `ServiceMonitor` (label `release: kube-prometheus-stack`).
+  I base/dev (Tilt) skrivs traces/loggar till collectorns logg (`debug`-exporter)
+  eftersom dev-klustret saknar Tempo/Loki. I prod exporteras traces till
+  **Tempo** (`tempo.observability.svc.cluster.local:4318`) och logs till
+  **Loki** (`loki.observability.svc.cluster.local:3100/otlp`) via
+  `environments/prod/otel-collector-config-patch.yaml` – plattformsstacken
+  ligger i `infrastructure-flux/components/observability` (namespace
+  `observability`).
+
+Apparna styrs med standardmiljövariabler (`OTEL_EXPORTER_OTLP_ENDPOINT`,
+`OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, …). Rust-API:t exporterar bara
+när en endpoint är satt; annars blir det vanlig `tracing`-loggning till stdout.
+Plattformsstacken kör Loki 3 och Tempo 3 i single-replica på Longhorn och
+Grafana får Loki/Tempo-datasourcer via ConfigMap (label `grafana_datasource=1`).
+På sikt kan den per-app-collectorn ersättas av en central plattformscollector som
+pekar på samma Tempo/Loki.
 
 ## Mappstruktur
 
@@ -53,6 +92,7 @@ repo-template/
     ├── base/                   # Dev/Tilt-manifest: deployments, services, db/schema.sql
     ├── dev/                    # Tilt + dev-CNPG + AtlasSchema + pgAdmin
     ├── prod/                   # Crossplane App + Namespace + schema-ConfigMap + secrets/
+    ├── otel-collector/         # OTel Collector (delas av base och prod)
     └── pr/                     # PR-preview-overlays (dynamiska)
 ```
 
@@ -70,7 +110,7 @@ cd environments/dev && tilt up
 
 ### Produktion (Crossplane `App`)
 
-Produktionen består bara av fyra saker i `environments/prod/`:
+Produktionen består av följande saker i `environments/prod/`:
 
 | Fil | Innehåll |
 | --- | --- |
@@ -78,6 +118,8 @@ Produktionen består bara av fyra saker i `environments/prod/`:
 | `app.yaml` | Crossplane `App` (`platform.simonbrundin.com/v1alpha1`) |
 | `db/` | ConfigMap `repo-template-db-schema` (nyckeln `schema.sql`, inga seeds) |
 | `secrets/` | SOPS-krypterade hemligheter |
+| `otel-collector-servicemonitor.yaml` | ServiceMonitor för collectorns metrics |
+| (delad) `../otel-collector/` | OTel Collector Deployment/Service/ConfigMap |
 
 Crossplane-kompositionen `app` (i `infrastructure-flux/components/crossplane/`)
 skapar resten i samma namespace:

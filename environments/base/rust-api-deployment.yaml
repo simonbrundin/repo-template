@@ -47,3 +47,11 @@ spec:
               value: "*"
             - name: RUST_LOG
               value: "info"
+            - name: OTEL_SERVICE_NAME
+              value: "rust-api"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector:4318"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "http/protobuf"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "deployment.environment.name=dev"

@@ -17,3 +17,9 @@ resources:
   - app.yaml
   - ./db
   - ./secrets
+  - ../otel-collector
+  - otel-collector-servicemonitor.yaml
+
+# Prod skickar traces/loggar till plattformens Tempo/Loki i stället för debug.
+patches:
+  - path: otel-collector-config-patch.yaml

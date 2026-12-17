@@ -10,4 +10,5 @@ resources:
   - nuxt-service.yaml
   - rust-api-deployment.yaml
   - rust-api-service.yaml
+  - ../otel-collector
   # Database resources are added by environment overlays.

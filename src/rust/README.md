@@ -14,6 +14,7 @@ REST-API för repo-template byggt med **Axum + Tokio + Tower + utoipa
 | OpenAPI         | **utoipa** 6 (+ **utoipa-axum**) | Code-first: specen genereras ur `#[utoipa::path]` och kan inte avvika från koden. |
 | Dokumentation   | **Scalar UI**           | Läser OpenAPI-specen.                                                 |
 | Loggning        | **tracing**             | Strukturerad loggning, filtreras med `RUST_LOG`.                      |
+| Telemetri       | **OpenTelemetry** (OTLP/HTTP) | Traces, metrics och logs via standardenv; exporterar till OTel Collector när `OTEL_EXPORTER_OTLP_ENDPOINT` är satt. |
 
 ## Struktur
 
@@ -29,6 +30,8 @@ src/rust/
 │   ├── config.rs            # env-var-konfiguration
 │   ├── openapi.rs           # OpenAPI-metadata (title, version, tags, servers)
 │   ├── docs.rs              # Scalar UI (HTML)
+│   ├── telemetry.rs         # tracing + OpenTelemetry (OTLP/HTTP, graceful shutdown)
+│   ├── http_telemetry.rs    # server-spans, traceparent och request-histogram
 │   └── routes/
 │       ├── health.rs        # GET /health
 │       └── greeting.rs      # GET /hello
@@ -70,6 +73,11 @@ docker run --rm -p 8080:8080 repo-template-rust-api
 | `API_HOST`     | -       | Sätts i OpenAPI-specens `servers` (t.ex. `https://api.example.com`) |
 | `CORS_ORIGINS` | -       | Kommaseparerad lista eller `*`. Utan variabel är CORS avstängd.      |
 | `RUST_LOG`     | `info`  | Loggnivå för `tracing` (`debug`, `info`, `warn`, `error`)           |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | - | Aktiverar OTLP-export (t.ex. `http://otel-collector:4318`). Utan den körs bara stdout-loggning. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | OTLP/HTTP med protobuf (gRPC är inte inbyggt).              |
+| `OTEL_SERVICE_NAME` | `rust-api` | `service.name`-resursattribut (standardenv).                     |
+| `OTEL_RESOURCE_ATTRIBUTES` | - | Extra resursattribut, t.ex. `deployment.environment.name=dev`.   |
+| `OTEL_SDK_DISABLED` | `false` | `true` stänger av OpenTelemetry även om endpoint är satt.           |
 
 I produktion injicerar Crossplane-kompositionen dessutom `DATABASE_URL` från
 CNPG:s Secret `<app>-db-app` (nyckeln `uri`). API:t använder den inte än.
@@ -114,7 +122,9 @@ Tilt bygger imagen från `src/rust/Dockerfile` och sätter image-referensen i
 Deploymenten automatiskt (`rust-api:latest` → `localhost:5000/rust-api:tilt-*`).
 Base-overlayn används av `environments/dev` och PR-preview-overlays. I
 produktion skapas deploymenten av Crossplane-kompositionen utifrån
-`environments/prod/app.yaml` (image-tagg sätts av CI).
+`environments/prod/app.yaml` (image-tagg sätts av CI). Base-deploymenten sätter
+`OTEL_*`-variablerna mot `http://otel-collector:4318`; i prod kommer de från
+`spec.env` i `app.yaml`.
 
 **Utanför scope just nu:**
 

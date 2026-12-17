@@ -11,13 +11,11 @@ use std::time::Duration;
 
 use repo_template_api::build_app;
 use repo_template_api::config::Config;
+use repo_template_api::telemetry;
 use tracing::info;
-use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
-    init_tracing();
-
     let config = Arc::new(Config::from_env());
     let port = config.port;
 
@@ -27,6 +25,8 @@ async fn main() {
         std::process::exit(healthcheck(port));
     }
 
+    let telemetry_guard = telemetry::init_telemetry(&config.version);
+
     let app = build_app(config);
 
     let address = SocketAddr::from(([0, 0, 0, 0], port));
@@ -34,6 +34,7 @@ async fn main() {
         Ok(listener) => listener,
         Err(error) => {
             tracing::error!("kunde inte binda {address}: {error}");
+            telemetry_guard.shutdown();
             std::process::exit(1);
         }
     };
@@ -46,8 +47,11 @@ async fn main() {
         .await
     {
         tracing::error!("serverfel: {error}");
+        telemetry_guard.shutdown();
         std::process::exit(1);
     }
+
+    telemetry_guard.shutdown();
 }
 
 /// TCP-probe mot den egna API-porten. Returnerar exit-kod 0/1.
@@ -63,14 +67,6 @@ fn healthcheck(port: u16) -> i32 {
             1
         }
     }
-}
-
-fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_target(false)
-        .init();
 }
 
 /// Graceful shutdown: SIGINT (Ctrl+C) och SIGTERM (Kubernetes).

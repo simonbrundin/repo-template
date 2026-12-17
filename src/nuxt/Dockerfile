@@ -86,6 +86,16 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
+    # Proxy browser-OTLP till collectorn (samma-origin, ingen CORS)
+    location /otlp/ {
+        proxy_pass http://otel-collector:4318/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
     # SPA routes - don't add trailing slash, serve index.html
     location ~ ^/[a-zA-Z0-9_-]+$ {
         try_files $uri /index.html;

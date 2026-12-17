@@ -7,13 +7,16 @@ produktion. Go-delen är borttagen.
 ## Översikt
 
 ```
-Browser → Nuxt SPA (nginx, :80) → /api/ proxy → Rust API (Axum, :8080) → PostgreSQL
+Browser → Nuxt SPA (nginx, :80) ─┬─ /api/ proxy → Rust API (Axum, :8080) → PostgreSQL
+                                  └─ /otlp/ proxy → OTel Collector (:4318)
+Rust API → OTLP/HTTP → OTel Collector
 ```
 
 | Lager        | Teknologi          | Image            | Port |
 | ------------ | ------------------ | ---------------- | ---- |
 | Frontend     | Nuxt 3 (SPA)       | `nginx:alpine`   | 80   |
 | API          | Rust + Axum        | `distroless`     | 8080 |
+| Telemetri    | OTel Collector     | `otel/opentelemetry-collector-contrib` | 4318 / 9464 |
 | Databas      | PostgreSQL (CNPG)  | -                | 5432 |
 | Schema       | Atlas Operator     | -                | -    |
 | Plattform    | Crossplane `App`   | -                | -    |
@@ -21,7 +24,9 @@ Browser → Nuxt SPA (nginx, :80) → /api/ proxy → Rust API (Axum, :8080) →
 Rust-API:ts konfiguration, endpoints och konventioner (utoipa/OpenAPI,
 Scalar UI, en `.routes()` per endpoint) står i `src/rust/README.md`.
 Nuxt proxar `/api/` i `src/nuxt/Dockerfile` till `rust-api-service:8080`
-(prefixet strippas, så `/api/health` når Rust-API:ts `/health`).
+(prefixet strippas, så `/api/health` når Rust-API:ts `/health`) och proxar
+`/otlp/` till `otel-collector:4318`. OpenTelemetry (traces/metrics/logs) är
+påslagen i både Rust-API:t och Nuxt SPA – se `README.md` (Observabilitet).
 
 ## Mappar
 
@@ -31,6 +36,8 @@ Nuxt proxar `/api/` i `src/nuxt/Dockerfile` till `rust-api-service:8080`
   `db/schema.sql`, `db/seeds.sql`)
 - `environments/dev` – Tilt-overlay (CNPG-kluster, AtlasSchema, pgAdmin)
 - `environments/prod` – Crossplane `App` + Namespace + schema-ConfigMap + `secrets/`
+- `environments/otel-collector` – OTel Collector Deployment/Service/ConfigMap
+  (delas av base och prod)
 - `environments/pr` – PR-preview-overlays (genereras av CI)
 - `.github/workflows/ci.yaml` – bygger images och uppdaterar
   `environments/prod/app.yaml`
@@ -59,12 +66,14 @@ kustomize build --enable-helm --load-restrictor LoadRestrictionsNone environment
 
 ## Produktion
 
-`environments/prod` innehåller bara:
+`environments/prod` innehåller:
 
 - `namespace.yaml` – Namespace `repo-template`
 - `app.yaml` – Crossplane `App` (`platform.simonbrundin.com/v1alpha1`)
 - `db/` – ConfigMap `repo-template-db-schema` med `schema.sql` (utan seeds)
 - `secrets/` – SOPS-krypterade hemligheter (`kustomization.yaml` listar dem)
+- `otel-collector-servicemonitor.yaml` – ServiceMonitor för collectorns metrics
+- `../otel-collector/` (delad) – OTel Collector Deployment/Service/ConfigMap
 
 Crossplane-kompositionen `app` i `infrastructure-flux/components/crossplane/`
 skapar Deployment/Service för nuxt-app och rust-api, CNPG `Cluster <app>-db`,
@@ -78,6 +87,11 @@ HTTPRoute och (om `spec.oidc`) SecurityPolicy.
 - Backup-Secret heter `<app>-db-backup` (ACCESS_KEY_ID, ACCESS_SECRET_KEY).
 - Valfri OIDC-Secret heter `<app>-oidc-client` med nyckeln `client-secret`.
 - `rust-api` får `DATABASE_URL` från CNPG:s Secret `<app>-db-app` (nyckeln `uri`).
+- OTel Collector heter `otel-collector` (Service port 4318) i appens namespace;
+  `spec.env` i `app.yaml` sätter `OTEL_EXPORTER_OTLP_ENDPOINT` m.m. för `rust-api`.
+- Tempo och Loki driftas på plattformsnivå (`infrastructure-flux/components/observability`,
+  namespace `observability`); prod-collectorn exporterar traces→Tempo och logs→Loki
+  via `environments/prod/otel-collector-config-patch.yaml`, medan base/dev kör debug.
 
 `spec.images` i `app.yaml` får **inte** redigeras manuellt – CI sätter taggarna
 till commit-SHA:n vid merge till main.

@@ -1,0 +1,54 @@
+# OTel Collector-konfiguration för repo-template.
+#
+# Tar emot OTLP från nuxt-app (browser via nginx /otlp/) och rust-api.
+# Metrics exponeras för Prometheus på :9464 (scrapas av ServiceMonitor i prod).
+# Traces/loggar skrivs till collectorns logg (debug) tills Tempo/Loki finns på
+# plattformsnivå – byt debug-exportören mot otlphttp mot Tempo/Loki då.
+#
+# Obs: `batch`-processorn är deprecated i collectorn (0.167+). Batching görs i
+# stället med exporter-level batching (`sending_queue.batch`) eller
+# `queue_batch`-processorn när en push-exportör (t.ex. otlphttp) läggs till.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  labels:
+    app: otel-collector
+data:
+  collector.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 128
+
+    exporters:
+      prometheus:
+        endpoint: 0.0.0.0:9464
+      debug:
+        verbosity: basic
+
+    service:
+      telemetry:
+        logs:
+          level: info
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter]
+          exporters: [debug]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter]
+          exporters: [prometheus]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter]
+          exporters: [debug]

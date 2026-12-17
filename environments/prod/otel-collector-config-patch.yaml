@@ -1,0 +1,59 @@
+# Produktionsvariant av OTel Collector-configen: traces → Tempo, logs → Loki
+# (plattformsstacken i components/observability i infrastructure-flux) och
+# metrics → prometheus-exportören som kube-prometheus-stack scrapar.
+# Dev/base behåller debug-exportern eftersom Tilt-klustret saknar Tempo/Loki.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+data:
+  collector.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 128
+
+    exporters:
+      prometheus:
+        endpoint: 0.0.0.0:9464
+      otlp_http/tempo:
+        endpoint: http://tempo.observability.svc.cluster.local:4318
+        tls:
+          insecure: true
+        sending_queue:
+          batch:
+            enabled: true
+      otlp_http/loki:
+        # Loki tar emot OTLP-loggar på /otlp/v1/logs.
+        endpoint: http://loki.observability.svc.cluster.local:3100/otlp
+        tls:
+          insecure: true
+        sending_queue:
+          batch:
+            enabled: true
+
+    service:
+      telemetry:
+        logs:
+          level: info
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter]
+          exporters: [otlp_http/tempo]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter]
+          exporters: [prometheus]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter]
+          exporters: [otlp_http/loki]

@@ -5,15 +5,16 @@
 
 pub mod config;
 pub mod docs;
+pub mod http_telemetry;
 pub mod openapi;
 pub mod routes;
+pub mod telemetry;
 
 use std::sync::Arc;
 
 use axum::routing::get;
 use axum::{Json, Router};
 use tower_http::cors::{Any, CorsLayer};
-use tower_http::trace::TraceLayer;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -44,7 +45,9 @@ pub fn build_app(config: Arc<Config>) -> Router {
             }),
         )
         .with_state(state)
-        .layer(TraceLayer::new_for_http());
+        .layer(axum::middleware::from_fn(
+            http_telemetry::track_http_request,
+        ));
 
     match config.cors_origins.as_ref() {
         Some(origins) => app.layer(cors_layer(origins)),
